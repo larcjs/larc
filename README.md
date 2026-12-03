@@ -10,6 +10,85 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
 
+## Status and verification
+
+*Added during a documentation review (checked 2026-12-03 against v3.0.2). The rest of this README is unchanged.*
+
+- **Status:** released library; `@larcjs/*` packages are published on npm from this monorepo. This repository (`larcjs/larc`) is the canonical, current source; `chrisrobison/pan` is the earlier origin repository.
+- **Verified by source review:** the bus (`packages/core/pan-bus.mjs`: `pan:publish` / `pan:request` / `pan:reply` / `pan:subscribe` events, `pan:deliver` delivery, LRU retained map with `maxRetained` default 1000), `PanClient` request/reply (`timeoutMs` default 5000), the routing engine, the autoloaders and the React adapter.
+- **Verified by running (Node v22.22.0, Playwright 1.61.0, Chromium only, Linux):**
+  - `packages/core` Playwright suite: 140 passed and 1 failed on the first run; the failing test (`pan-routes.test.mjs` "should match by multiple types", `window.pan.routes` undefined) passed when re-run alone, so it looks flaky rather than broken. See [Tests](#tests).
+  - Three example pages served locally render and work (see [Screenshots](#screenshots)).
+- **Not verified:** the `packages/ui` test suite, Firefox and WebKit runs, the GitHub Actions run history, benchmarks (the `300k+ msg/s` figure elsewhere in the docs is unmeasured), the DevTools extension (its own `EXTENSION_TEST_RESULTS.md` in `larcjs/devtools` records a failed automated load), the React adapter, the CLI scaffolder, and the byte-size figures (9KB, 8KB, 3KB).
+- **Security:** the spec lists security as a non-goal. The in-repo "security audit" documents (for example `packages/ui/docs/COMPONENT_SECURITY_AUDIT.md`) were written by an AI assistant and are not an independent third-party audit.
+
+## Screenshots
+
+Captured with headless Chromium from this repository served with `python3 -m http.server 8842 --bind 127.0.0.1` run in the repo root (no build step). Pages are the real files in `examples/`.
+
+![PAN Tree Component Demo at /examples/pan-tree-demo.html: four tree components (read-only, editable, custom icons, programmatic control) driven by the PAN bus](docs/screenshots/larc-pan-tree-demo.png)
+
+![PAN Tree demo after clicking Collapse All, scrolled to the Programmatic Control card: both nodes collapsed and the PAN Message Log showing api.node.collapsed messages for api1 and api2](docs/screenshots/larc-pan-tree-collapse-all.png)
+
+![Notes App with Tree Navigation at /examples/notes-app-tree.html: a tree of folders and notes in the sidebar and an empty "Select a note" pane](docs/screenshots/larc-notes-app-tree.png)
+
+Some other pages under `examples/` and `playground/` expect to be served from a different root and request module files that return 404 when served this way (for example `/ui/pan-bus.mjs`, `/core/components/pan-bus.mjs`), and the playground gallery loads sample data from an external site; those were not used for screenshots.
+
+## Architecture
+
+Components never import each other. Each one talks to a `<pan-bus>` element through bubbling, composed `CustomEvent`s (directly or via `PanClient`). The bus keeps a subscription list and a retained-message map, matches topic patterns, and re-dispatches `pan:deliver` events onto the subscribing element. Wildcard matching is single-segment only.
+
+```mermaid
+flowchart LR
+  A["Component A<br/>PanClient"] -- pan:publish --> B(("pan-bus element"))
+  C["Component B<br/>PanClient"] -- pan:subscribe --> B
+  B -- pan:deliver --> C
+  B -. "retained map (LRU)" .-> B
+  D["Provider / connector"] -- "retained *.state" --> B
+  A -- "request: replyTo + correlationId" --> B
+  B -- pan:deliver --> D
+  D -- "publish to replyTo" --> B
+  B -- pan:deliver --> A
+  I["pan-inspector / DevTools extension"] -- "subscribe *" --> B
+  L["pan.js autoloader"] -- "import tag.mjs" --> C
+```
+
+## Quick start (as tested)
+
+Commands that were actually run, from a clone of this repository:
+
+```bash
+python3 -m http.server 8842 --bind 127.0.0.1   # then open /examples/pan-tree-demo.html and /examples/notes-app-tree.html
+```
+
+The CDN snippet and `npm install @larcjs/core` instructions in [Quick Start](#quick-start) below were **not** run as part of this review and are untested here.
+
+## Tests
+
+Run (all Playwright, from `packages/core`; this is what was executed):
+
+```bash
+cd packages/core
+npm install --no-save --no-package-lock --workspaces=false @playwright/test@1.61.0
+PLAYWRIGHT_PORT=8843 PLAYWRIGHT_BASE_URL=http://127.0.0.1:8843 npx playwright test --project=chromium --workers=2
+```
+
+Observed: 140 passed, 1 failed (`pan-routes.test.mjs:192`, "should match by multiple types"); that test passed when run on its own. Notes from the run:
+
+- `tests/lib/test-utils.mjs` defaults to `http://127.0.0.1:9323` unless `PLAYWRIGHT_BASE_URL` is set. `PLAYWRIGHT_PORT` alone changes only the web server started by `playwright.config.js`, so with a non-default port set only that way the tests fail with `ERR_CONNECTION_REFUSED`. Set both.
+- The root `npm test` (all workspaces), `packages/ui` tests, and Firefox/WebKit projects were not run. The test counts quoted under [Testing](#testing) below were not reproduced; the chromium-only run above executed 141 tests in `packages/core`.
+
+## Limitations
+
+- Wildcard matching is single-segment only (`*` matches one topic segment); some changelogs still advertise `users.**`.
+- Everything is in-page (optionally same-origin via `BroadcastChannel` in the state-sync component); there are no delivery guarantees, persistence or cross-origin semantics.
+- Rate limiting keys on a self-reported client id, so it guards against accidents and is not a security boundary.
+- The bus validates only topic, JSON-serialisability and size; published topic schemas are not enforced.
+- Two autoloaders exist (`pan.js` and `pan.mjs`) with different resolution strategies.
+- The component registry (`registry/registry.json`) lists 2 components (`pan-button`, `pan-card`); component discovery in practice is the autoloader's tag-to-file convention.
+- The same code lineage also exists in `chrisrobison/pan`, `larcjs/core` and `larcjs/components`, which are older (v1.x) than this v3.0.2 monorepo.
+- Performance, size, coverage and "production-ready" statements elsewhere in the documentation are not backed by measurements in this review.
+
 ## 📦 Using LARC in Your App
 
 LARC provides a lightweight messaging bus and component library for building modern web applications. Perfect for microfront ends, event-driven architectures, and composable UIs.
